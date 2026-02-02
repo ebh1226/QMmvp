@@ -1,0 +1,209 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Single user per instance - minimal auth
+model User {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  createdAt   DateTime  @default(now())
+  lastLoginAt DateTime?
+  projects    Project[]
+}
+
+model Project {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Core intake fields
+  name             String
+  brandName        String
+  brandCategory    String   // e.g., "Entertainment", "Sports", "Fashion", "Outdoor Lifestyle"
+  productTypes     String   // JSON array: ["Drinkware", "Coolers", "Home Goods"]
+  priceRangeMin    Int?     // In cents
+  priceRangeMax    Int?     // In cents
+  priceRangeTier   String?  // "Value", "Mid-Market", "Premium", "Luxury"
+  distributionPref String   // "Mass Retail", "Specialty", "Boutique", "DTC", "Mixed"
+  geography        String   // JSON array: ["US", "Canada", "Europe"]
+  keywords         String?  // JSON array of additional keywords
+  constraints      String?  // Free text constraints
+  excludeList      String?  // JSON array of company names to exclude
+
+  // Status tracking
+  status           String   @default("draft") // draft, intake_complete, generating, scoring, scored, archived
+
+  // Feedback
+  feedbackRating   Int?     // 1-5 rating
+  feedbackNotes    String?
+
+  // Timestamps
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  candidates       Candidate[]
+  modelRunLogs     ModelRunLog[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Candidate {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Core fields
+  name          String
+  website       String?
+  description   String?  // Brief description from LLM or user
+  location      String?  // Company location
+  roughSize     String?  // "Startup", "Small", "Mid-size", "Large", "Enterprise"
+
+  // Provenance tracking
+  provenance    String   // "generated" | "uploaded" | "manual"
+  sourceNotes   String?  // e.g., "Generated batch 1" or "Uploaded from licensees.csv"
+
+  // Evidence URLs (JSON array)
+  evidenceUrls  String?  // User-provided URLs for research
+  evidenceSummary String? // Summarized evidence from URLs
+
+  // Feedback
+  isMisfit      Boolean  @default(false)
+  misfitReason  String?
+
+  // Status
+  status        String   @default("pending") // pending, scored, disqualified, shortlisted
+
+  // Timestamps
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  scoreCard     ScoreCard?
+  outreachDraft OutreachDraft?
+  outcomeEvents OutcomeEvent[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@index([status])
+}
+
+model ScoreCard {
+  id                        String   @id @default(cuid())
+  candidateId               String   @unique
+  candidate                 Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  // Individual criterion scores (0-100)
+  categoryFitScore          Int
+  distributionAlignScore    Int
+  licensingActivityScore    Int
+  scaleAppropriatenessScore Int
+  qualityReputationScore    Int
+  geographicCoverageScore   Int
+  recentMomentumScore       Int
+  manufacturingCapScore     Int
+
+  // Weights snapshot (JSON) - captured at scoring time
+  weightsSnapshot           String
+
+  // Calculated fields
+  totalScore                Float    // Weighted total (0-100)
+  tier                      String   // "A" | "B" | "C" | "DISQUALIFIED"
+  confidence                String   // "High" | "Medium" | "Low"
+
+  // LLM-generated content
+  rationaleBullets          String   // JSON array of bullet points
+  proofPoints               String?  // JSON array of evidence-based points
+  flags                     String?  // JSON array of concerns/warnings
+  nextStepSuggestion        String?  // Recommended next action
+
+  // Disqualification tracking
+  disqualified              Boolean  @default(false)
+  disqualifyReasons         String?  // JSON array of reasons
+
+  // Timestamps
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  @@index([tier])
+  @@index([totalScore])
+}
+
+model OutreachDraft {
+  id           String    @id @default(cuid())
+  candidateId  String    @unique
+  candidate    Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  // Email content
+  subject      String
+  body         String    // Full email body with placeholders marked
+
+  // Generation metadata
+  tonePreset   String    // "warm_professional" | "formal" | "casual_friendly"
+  placeholders String?   // JSON array of placeholder fields needing user input
+
+  // Status
+  status       String    @default("draft") // draft, reviewed, sent
+
+  // Timestamps
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model OutcomeEvent {
+  id          String    @id @default(cuid())
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  // Event details
+  eventType   String    // "email_sent" | "response_received" | "meeting_scheduled" |
+                        // "proposal_sent" | "deal_signed" | "passed" | "no_response"
+  notes       String?
+
+  // Timestamps
+  occurredAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+
+  @@index([candidateId])
+  @@index([eventType])
+}
+
+model ModelRunLog {
+  id            String   @id @default(cuid())
+  projectId     String?
+  project       Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  // Run details
+  promptName    String   // e.g., "generate_candidates", "score_candidate", "draft_outreach"
+  modelProvider String   // "openai" | "anthropic"
+  modelId       String   // e.g., "gpt-4-turbo", "claude-3-opus"
+
+  // Result tracking
+  success       Boolean
+  errorMessage  String?
+
+  // Token usage
+  inputTokens   Int?
+  outputTokens  Int?
+  totalTokens   Int?
+
+  // Timing
+  durationMs    Int?
+
+  // Timestamps
+  createdAt     DateTime @default(now())
+
+  @@index([projectId])
+  @@index([promptName])
+  @@index([createdAt])
+}
