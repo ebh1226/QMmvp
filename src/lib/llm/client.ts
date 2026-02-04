@@ -1,10 +1,11 @@
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
+import { GoogleGenerativeAI } from '@google/generative-ai'
 import { z } from 'zod'
 import { withRetry } from './retry'
 import { db } from '../db'
 
-type LLMProvider = 'openai' | 'anthropic'
+type LLMProvider = 'openai' | 'anthropic' | 'gemini'
 
 interface LLMConfig {
   provider: LLMProvider
@@ -34,6 +35,18 @@ function getConfig(): LLMConfig {
     return {
       provider: 'anthropic',
       model: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-20241022',
+      apiKey,
+    }
+  }
+
+  if (provider === 'gemini') {
+    const apiKey = process.env.GEMINI_API_KEY
+    if (!apiKey) {
+      throw new Error('GEMINI_API_KEY not set')
+    }
+    return {
+      provider: 'gemini',
+      model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
       apiKey,
     }
   }
@@ -135,6 +148,58 @@ async function generateWithAnthropic<T>(
   }
 }
 
+async function generateWithGemini<T>(
+  systemPrompt: string,
+  userPrompt: string,
+  schema: z.ZodSchema<T>,
+  config: LLMConfig,
+  options: GenerateOptions
+): Promise<GenerateResult<T>> {
+  const genAI = new GoogleGenerativeAI(config.apiKey)
+  const model = genAI.getGenerativeModel({
+    model: config.model,
+    generationConfig: {
+      temperature: options.temperature ?? 0.7,
+      maxOutputTokens: options.maxTokens ?? 4000,
+      responseMimeType: 'application/json',
+    },
+  })
+
+  const prompt = `${systemPrompt}\n\nYou must respond with valid JSON only.\n\n${userPrompt}`
+  const result = await model.generateContent(prompt)
+  const response = result.response
+  const content = response.text()
+
+  if (!content) {
+    throw new Error('No content in Gemini response')
+  }
+
+  // Extract JSON from response (handle potential markdown code blocks)
+  let jsonContent = content.trim()
+  if (jsonContent.startsWith('```json')) {
+    jsonContent = jsonContent.slice(7)
+  } else if (jsonContent.startsWith('```')) {
+    jsonContent = jsonContent.slice(3)
+  }
+  if (jsonContent.endsWith('```')) {
+    jsonContent = jsonContent.slice(0, -3)
+  }
+  jsonContent = jsonContent.trim()
+
+  const parsed = JSON.parse(jsonContent)
+  const validated = schema.parse(parsed)
+
+  const usageMetadata = response.usageMetadata
+  return {
+    data: validated,
+    tokens: {
+      input: usageMetadata?.promptTokenCount ?? 0,
+      output: usageMetadata?.candidatesTokenCount ?? 0,
+      total: usageMetadata?.totalTokenCount ?? 0,
+    },
+  }
+}
+
 export async function generateStructured<T>(
   promptName: string,
   systemPrompt: string,
@@ -151,6 +216,9 @@ export async function generateStructured<T>(
       async () => {
         if (config.provider === 'anthropic') {
           return generateWithAnthropic(systemPrompt, userPrompt, schema, config, options)
+        }
+        if (config.provider === 'gemini') {
+          return generateWithGemini(systemPrompt, userPrompt, schema, config, options)
         }
         return generateWithOpenAI(systemPrompt, userPrompt, schema, config, options)
       },

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, use } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PageContainer } from '@/components/layout/page-container'
@@ -40,8 +40,8 @@ interface Project {
   }>
 }
 
-export default function ProjectDetailPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params)
+export default function ProjectDetailPage({ params }: { params: { projectId: string } }) {
+  const { projectId } = params
   const router = useRouter()
   const [project, setProject] = useState<Project | null>(null)
   const [loading, setLoading] = useState(true)

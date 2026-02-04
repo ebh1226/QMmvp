@@ -7,12 +7,12 @@ export const GeneratedCandidateSchema = z.object({
   description: z.string().max(500),
   location: z.string().max(100).optional().nullable(),
   roughSize: z.enum(['Startup', 'Small', 'Mid-size', 'Large', 'Enterprise']).optional().nullable(),
-  relevanceNotes: z.string().max(300),
+  relevanceNotes: z.string().max(600),
 })
 
 export const GenerateCandidatesResponseSchema = z.object({
   candidates: z.array(GeneratedCandidateSchema).min(5).max(20),
-  searchStrategy: z.string().max(300),
+  searchStrategy: z.string().max(600),
 })
 
 export type GeneratedCandidate = z.infer<typeof GeneratedCandidateSchema>
